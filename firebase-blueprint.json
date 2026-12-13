@@ -1,0 +1,350 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "trainer", "writer", "admin"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "RoleMarker": {
+      "title": "RoleMarker",
+      "description": "Trusted marker document for admin, trainer, or writer role lookup.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "assignedBy", "createdAt"]
+    },
+    "LearnerProgress": {
+      "title": "LearnerProgress",
+      "description": "Non-PII cohort progress record for a learner across the 4-day workshop.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "trainer", "writer", "admin"],
+          "maxLength": 20
+        },
+        "completedTopicIds": {
+          "type": "array",
+          "description": "List of completed topic IDs (max 17)"
+        },
+        "activeDay": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "completedTopicIds", "activeDay", "updatedAt"]
+    },
+    "TopicNote": {
+      "title": "TopicNote",
+      "description": "Private learner workshop notes and quiz status per topic.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "number"
+        },
+        "noteText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "quizPassed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "topicId", "noteText", "quizPassed", "updatedAt"]
+    },
+    "CapstoneSubmission": {
+      "title": "CapstoneSubmission",
+      "description": "Day 4 Capstone project submission with 15-FAQ checklist, workflow notes, and instructor rubric.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "projectTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "domainTopic": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "faqCount": {
+          "type": "number"
+        },
+        "faqSummary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "workflowNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "testQuestionsPassed": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "submitted", "reviewed"],
+          "maxLength": 20
+        },
+        "instructorFeedback": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "rubricScore": {
+          "type": "number"
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "authorName",
+        "projectTitle",
+        "domainTopic",
+        "faqCount",
+        "faqSummary",
+        "workflowNotes",
+        "testQuestionsPassed",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PeerFeedback": {
+      "title": "PeerFeedback",
+      "description": "Topic 17 peer feedback on a classmate's 5-minute capstone demo.",
+      "type": "object",
+      "properties": {
+        "capstoneId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "capstoneOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "strengths": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "suggestion": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "rating": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["capstoneId", "capstoneOwnerUid", "reviewerUid", "reviewerName", "strengths", "suggestion", "rating", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Workshop day announcements and lab links posted by instructors or admins.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "dayNumber": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2000
+        },
+        "resourceUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorUid", "authorName", "dayNumber", "title", "body", "published", "createdAt"]
+    },
+    "CohortSettings": {
+      "title": "CohortSettings",
+      "description": "Global workshop cohort configuration and active workshop day.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "currentDay": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "currentDay", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user accounts and PII restricted to owner and admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/RoleMarker" },
+      "description": "Trusted admin role marker documents."
+    },
+    "/instructors/{userId}": {
+      "schema": { "$ref": "#/entities/RoleMarker" },
+      "description": "Trusted instructor role marker documents."
+    },
+    "/learnerProgress/{userId}": {
+      "schema": { "$ref": "#/entities/LearnerProgress" },
+      "description": "Non-PII cohort progress summary for each participant."
+    },
+    "/topicNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/TopicNote" },
+      "description": "Private learner topic notes and quiz mastery flags."
+    },
+    "/capstones/{capstoneId}": {
+      "schema": { "$ref": "#/entities/CapstoneSubmission" },
+      "description": "Day 4 Capstone submissions and instructor rubric grades."
+    },
+    "/peerFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/PeerFeedback" },
+      "description": "Peer feedback entries on submitted capstone projects."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Instructor and admin workshop announcements."
+    },
+    "/cohorts/{cohortId}": {
+      "schema": { "$ref": "#/entities/CohortSettings" },
+      "description": "Workshop cohort settings and active day pointer."
+    }
+  }
+}

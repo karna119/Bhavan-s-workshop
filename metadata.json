@@ -1,0 +1,6 @@
+{
+  "name": "Neuralbro LMS",
+  "description": "4-Day AI & Agentic Workflows Workshop Learning Management System with role-based dashboards, interactive labs, and capstone reviews.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

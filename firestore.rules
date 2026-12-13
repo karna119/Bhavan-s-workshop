@@ -1,0 +1,379 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'karunakar.pothuganti@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isTrainer() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/instructors/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'trainer'
+        )
+      );
+    }
+
+    function isWriter() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/writers/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'writer'
+        )
+      );
+    }
+
+    function isRegisteredUser() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['student', 'trainer', 'writer', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoleMarker(data, userId) {
+      return data.keys().hasAll(['uid', 'assignedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'assignedBy', 'createdAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLearnerProgress(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'completedTopicIds', 'activeDay', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'completedTopicIds', 'activeDay', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['student', 'trainer', 'writer', 'admin'] &&
+        data.completedTopicIds is list && data.completedTopicIds.size() <= 17 &&
+        (data.completedTopicIds.size() == 0 || (data.completedTopicIds[0] is int && data.completedTopicIds[0] >= 1 && data.completedTopicIds[0] <= 17)) &&
+        data.activeDay is int && data.activeDay >= 1 && data.activeDay <= 4 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTopicNote(data) {
+      return data.keys().hasAll(['uid', 'topicId', 'noteText', 'quizPassed', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'topicId', 'noteText', 'quizPassed', 'updatedAt']) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        data.topicId is int && data.topicId >= 1 && data.topicId <= 17 &&
+        data.noteText is string && data.noteText.size() <= 4000 &&
+        data.quizPassed is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCapstone(data) {
+      return data.keys().hasAll([
+          'uid', 'authorName', 'projectTitle', 'domainTopic',
+          'faqCount', 'faqSummary', 'workflowNotes', 'testQuestionsPassed',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'authorName', 'projectTitle', 'domainTopic',
+          'faqCount', 'faqSummary', 'workflowNotes', 'testQuestionsPassed',
+          'status', 'instructorFeedback', 'rubricScore', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.projectTitle is string && data.projectTitle.size() >= 2 && data.projectTitle.size() <= 140 &&
+        data.domainTopic is string && data.domainTopic.size() >= 2 && data.domainTopic.size() <= 140 &&
+        data.faqCount is int && data.faqCount >= 0 && data.faqCount <= 50 &&
+        data.faqSummary is string && data.faqSummary.size() <= 4000 &&
+        data.workflowNotes is string && data.workflowNotes.size() <= 2000 &&
+        data.testQuestionsPassed is int && data.testQuestionsPassed >= 0 && data.testQuestionsPassed <= 10 &&
+        data.status in ['draft', 'submitted', 'reviewed'] &&
+        (!('instructorFeedback' in data) || (data.instructorFeedback is string && data.instructorFeedback.size() <= 2000)) &&
+        (!('rubricScore' in data) || (data.rubricScore is int && data.rubricScore >= 0 && data.rubricScore <= 100)) &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPeerFeedback(data) {
+      return data.keys().hasAll(['capstoneId', 'capstoneOwnerUid', 'reviewerUid', 'reviewerName', 'strengths', 'suggestion', 'rating', 'createdAt']) &&
+        data.keys().hasOnly(['capstoneId', 'capstoneOwnerUid', 'reviewerUid', 'reviewerName', 'strengths', 'suggestion', 'rating', 'createdAt']) &&
+        isValidId(data.capstoneId) &&
+        data.capstoneOwnerUid is string && data.capstoneOwnerUid.size() <= 128 &&
+        data.reviewerUid is string && data.reviewerUid.size() <= 128 &&
+        data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 100 &&
+        data.strengths is string && data.strengths.size() >= 2 && data.strengths.size() <= 1000 &&
+        data.suggestion is string && data.suggestion.size() <= 1000 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'dayNumber', 'title', 'body', 'published', 'createdAt']) &&
+        data.keys().hasOnly(['authorUid', 'authorName', 'dayNumber', 'title', 'body', 'resourceUrl', 'published', 'createdAt']) &&
+        data.authorUid is string && data.authorUid.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.dayNumber is int && data.dayNumber >= 1 && data.dayNumber <= 4 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 2000 &&
+        (!('resourceUrl' in data) || (data.resourceUrl is string && data.resourceUrl.size() <= 300)) &&
+        data.published is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCohortSettings(data) {
+      return data.keys().hasAll(['name', 'currentDay', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'currentDay', 'updatedBy', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.currentDay is int && data.currentDay >= 1 && data.currentDay <= 4 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Private User Accounts (PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'student' || isBootstrappedAdmin());
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && incoming().role == existing().role &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (isAdmin() &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Trusted Role Marker Collections
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming(), userId) && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /instructors/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || isTrainer();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming(), userId) && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /writers/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || isWriter();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming(), userId) && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Cohort-visible Non-PII Learner Progress
+    match /learnerProgress/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isTrainer() || isAdmin());
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid || isTrainer() || isAdmin()
+      );
+      allow create: if isValidId(userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        isValidLearnerProgress(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'student' || isBootstrappedAdmin() || isAdmin());
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidLearnerProgress(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && incoming().role == existing().role &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'completedTopicIds', 'activeDay', 'updatedAt'])) ||
+          (isAdmin() &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'completedTopicIds', 'activeDay', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 4. Private Topic Notes & Quiz Mastery
+    match /topicNotes/{noteId} {
+      allow get: if isValidId(noteId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(noteId) &&
+        isSignedIn() &&
+        isValidTopicNote(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(noteId) &&
+        isSignedIn() &&
+        isValidTopicNote(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().topicId == existing().topicId &&
+        incoming().updatedAt == request.time &&
+        (existing().uid == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['noteText', 'quizPassed', 'updatedAt']);
+      allow delete: if isValidId(noteId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // 5. Capstone Project Submissions
+    match /capstones/{capstoneId} {
+      allow get: if isValidId(capstoneId) && isSignedIn() && (
+        existing().uid == request.auth.uid ||
+        existing().status in ['submitted', 'reviewed'] ||
+        isTrainer() ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid ||
+        existing().status in ['submitted', 'reviewed'] ||
+        isTrainer() ||
+        isAdmin()
+      );
+      allow create: if isValidId(capstoneId) &&
+        isSignedIn() &&
+        isValidCapstone(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status in ['draft', 'submitted'] &&
+        !('instructorFeedback' in incoming()) &&
+        !('rubricScore' in incoming()) &&
+        !('reviewedBy' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(capstoneId) &&
+        isSignedIn() &&
+        isValidCapstone(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            existing().uid == request.auth.uid &&
+            existing().status != 'reviewed' &&
+            incoming().status in ['draft', 'submitted'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorName', 'projectTitle', 'domainTopic', 'faqCount',
+              'faqSummary', 'workflowNotes', 'testQuestionsPassed', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            (isTrainer() || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'instructorFeedback', 'rubricScore', 'reviewedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(capstoneId) && isSignedIn() && (
+        (existing().uid == request.auth.uid && existing().status == 'draft') || isAdmin()
+      );
+    }
+
+    // 6. Peer Feedback on Submitted Capstones
+    match /peerFeedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isSignedIn() && (
+        existing().reviewerUid == request.auth.uid ||
+        existing().capstoneOwnerUid == request.auth.uid ||
+        isTrainer() ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().reviewerUid == request.auth.uid ||
+        existing().capstoneOwnerUid == request.auth.uid ||
+        isTrainer() ||
+        isAdmin()
+      );
+      allow create: if isValidId(feedbackId) &&
+        isSignedIn() &&
+        isValidPeerFeedback(incoming()) &&
+        incoming().reviewerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/capstones/$(incoming().capstoneId)) &&
+        get(/databases/$(database)/documents/capstones/$(incoming().capstoneId)).data.uid == incoming().capstoneOwnerUid;
+      allow delete: if isValidId(feedbackId) && isSignedIn() && (existing().reviewerUid == request.auth.uid || isAdmin());
+    }
+
+    // 7. Cohort Announcements & Curriculum Updates
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isRegisteredUser() && (
+        existing().published == true || isTrainer() || isWriter() || isAdmin()
+      );
+      allow list: if isRegisteredUser() && (
+        existing().published == true || isTrainer() || isWriter() || isAdmin()
+      );
+      allow create: if isValidId(announcementId) &&
+        (isTrainer() || isWriter() || isAdmin()) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(announcementId) &&
+        (isTrainer() || isWriter() || isAdmin()) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['dayNumber', 'title', 'body', 'resourceUrl', 'published']);
+      allow delete: if isValidId(announcementId) && (isTrainer() || isWriter() || isAdmin());
+    }
+
+    // 8. Cohort Configuration
+    match /cohorts/{cohortId} {
+      allow get: if isValidId(cohortId) && isRegisteredUser();
+      allow list: if isAdmin() || isTrainer() || isWriter();
+      allow create, update: if isValidId(cohortId) &&
+        (isTrainer() || isAdmin()) &&
+        isValidCohortSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(cohortId) && isAdmin();
+    }
+  }
+}
