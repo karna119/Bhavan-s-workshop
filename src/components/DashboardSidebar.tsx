@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -20,6 +21,7 @@ import { useEffect, useState } from 'react';
 import { CURRICULUM_TOPICS, WORKSHOP_MODULES } from '../data/curriculum';
 import type { NavSection, UserProfile } from '../types/lms';
 import type { ProgressStats } from '../utils/lmsLogic';
+import { PWAInstallButton } from './PWAStatusControls';
 
 interface DashboardSidebarProps {
   activeSection: NavSection;
@@ -181,6 +183,19 @@ export function DashboardSidebar({
           <span>Capstone Studio</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => onSelectSection('certificate')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+            activeSection === 'certificate' && selectedTopicId === null
+              ? 'bg-[#F97316] text-white'
+              : 'text-slate-300 hover:bg-[#131B2E] hover:text-white'
+          }`}
+        >
+          <Award className="w-4 h-4 shrink-0 opacity-85" />
+          <span>Certificate</span>
+        </button>
+
         {(user.role === 'trainer' || user.role === 'admin') && (
           <button
             type="button"
@@ -229,7 +244,7 @@ export function DashboardSidebar({
 
       {/* Curriculum Accordions */}
       <div className="mt-5 px-3 flex-1 overflow-y-auto space-y-2 pb-4">
-        <p className="px-2 text-[12px] font-bold tracking-widest text-slate-500 uppercase">
+        <p className="px-2 text-[14px] font-bold tracking-widest text-slate-500 uppercase">
           Curriculum
         </p>
 
@@ -272,7 +287,7 @@ export function DashboardSidebar({
                           <button
                             type="button"
                             onClick={() => onOpenTopic(topic.id)}
-                            className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-[13px] transition-colors ${
+                            className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-[15px] transition-colors ${
                               isCurrent
                                 ? 'bg-[#F97316]/15 text-[#FB923C] font-semibold'
                                 : done
@@ -315,11 +330,12 @@ export function DashboardSidebar({
               style={{ width: `${progressStats.percentage}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[13px] text-slate-400 pt-0.5">
+          <div className="flex items-center justify-between text-[15px] text-slate-400 pt-0.5">
             <span className="truncate">{user.displayName}</span>
             <span className="font-semibold text-orange-400 shrink-0">{roleBadgeLabel}</span>
           </div>
         </div>
+        <PWAInstallButton compact />
       </div>
     </div>
   );
@@ -327,7 +343,7 @@ export function DashboardSidebar({
   return (
     <>
       {/* Mobile Header Strip */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 z-30 h-14 bg-[#0A0F1D]/95 backdrop-blur-xs border-b border-slate-800 px-4 flex items-center justify-between">
+      <div className="print:hidden lg:hidden fixed top-0 left-0 right-0 z-30 h-14 bg-[#0A0F1D]/95 backdrop-blur-xs border-b border-slate-800 px-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -338,7 +354,7 @@ export function DashboardSidebar({
             <Menu className="w-5 h-5" />
           </button>
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FB923C] to-[#EA580C] flex items-center justify-center">
-            <span className="font-display text-[13px] font-extrabold text-white">NB</span>
+            <span className="font-display text-[15px] font-extrabold text-white">NB</span>
           </div>
           <span className="font-display text-sm font-bold text-white">NeuralBro</span>
         </div>
@@ -368,7 +384,7 @@ export function DashboardSidebar({
       )}
 
       {/* Desktop Fixed Rail */}
-      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen">
+      <aside className="print:hidden hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
     </>

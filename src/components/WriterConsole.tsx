@@ -149,7 +149,7 @@ export function WriterConsole({
           </div>
 
           <div className="p-3.5 rounded-xl bg-[#0A0F1C] border border-slate-800 space-y-1.5">
-            <p className="text-[13px] font-semibold text-orange-400">
+            <p className="text-[15px] font-semibold text-orange-400">
               Day {activeTopic.day} · {activeTopic.moduleName}
             </p>
             <p className="text-xs text-slate-300">

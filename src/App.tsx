@@ -1,16 +1,19 @@
 import { onAuthStateChanged } from 'firebase/auth';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminConsole } from './components/AdminConsole';
 import { AuthScreen } from './components/AuthScreen';
 import { CapstoneStudio } from './components/CapstoneStudio';
+import { CertificateStudio } from './components/CertificateStudio';
 import { CoursesHubView } from './components/CoursesHubView';
 import { DashboardOverview } from './components/DashboardOverview';
 import { DashboardSidebar } from './components/DashboardSidebar';
+import { OfflineIndicator } from './components/PWAStatusControls';
 import { TopicDetailView } from './components/TopicDetailView';
 import { TrainerConsole } from './components/TrainerConsole';
 import { WriterConsole } from './components/WriterConsole';
 import { CURRICULUM_TOPICS, SEED_COHORT_SETTINGS } from './data/curriculum';
 import { auth } from './firebase';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   type DemoStoreState,
   createFirebaseAnnouncement,
@@ -22,18 +25,32 @@ import {
   fetchFirebaseLearnerProgress,
   fetchFirebasePeerFeedback,
   fetchFirebaseTopicNotes,
+  fetchFirebaseTopicOutcomes,
   fetchFirebaseUsersForAdmin,
+  flushOfflineMutationsToFirestore,
   loadDemoState,
   reviewFirebaseCapstone,
   saveDemoState,
   saveFirebaseCohortSettings,
   saveFirebaseLearnerProgress,
   saveFirebaseTopicNote,
+  saveFirebaseTopicOutcome,
   signInWithGoogleAccount,
   signOutGoogleAccount,
   updateFirebaseUserRole,
   upsertFirebaseCapstone,
 } from './services/lmsService';
+import {
+  enqueueOfflineMutation,
+  readCachedFirebaseProfile,
+  readCachedLiveWorkspace,
+  readOfflineOutbox,
+  readOfflineWorkspaceSnapshot,
+  replaceOfflineOutbox,
+  writeCachedFirebaseProfile,
+  writeCachedLiveWorkspace,
+  writeOfflineWorkspaceSnapshot,
+} from './services/offlineDb';
 import type {
   AnnouncementItem,
   CapstoneSubmission,
@@ -50,6 +67,7 @@ import type {
   WorkshopDay,
 } from './types/lms';
 import { calculateProgressStats, getNextRecommendedTopic } from './utils/lmsLogic';
+import { isNetworkOrOfflineError, type SyncMutation } from './utils/offlineSyncLogic';
 
 interface HistoryEntry {
   section: NavSection;
@@ -66,14 +84,18 @@ function getAutostartFlag(): boolean {
 
 export default function App() {
   const autostart = useMemo(() => getAutostartFlag(), []);
+  const isOnline = useOnlineStatus();
   const [demoState, setDemoState] = useState<DemoStoreState>(() => loadDemoState());
+  const localMutationTouchedRef = useRef(false);
   const [activeDemoUid, setActiveDemoUid] = useState<string | null>(null);
 
-  // Firebase Auth state
+  // Firebase Auth & Offline Sync state
   const [authReady, setAuthReady] = useState(false);
   const [firebaseProfile, setFirebaseProfile] = useState<UserProfile | null>(null);
   const [loadingLive, setLoadingLive] = useState(false);
   const [authError, setAuthError] = useState<string>('');
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncNotice, setSyncNotice] = useState('');
 
   // Live Firestore state (used when signed in with Google)
   const [liveProgressList, setLiveProgressList] = useState<LearnerProgressRecord[]>([]);
@@ -83,6 +105,7 @@ export default function App() {
   const [liveAnnouncements, setLiveAnnouncements] = useState<AnnouncementItem[]>([]);
   const [liveUsers, setLiveUsers] = useState<UserProfile[]>([]);
   const [liveCohort, setLiveCohort] = useState<CohortSettings>(SEED_COHORT_SETTINGS);
+  const [liveTopicOutcomes, setLiveTopicOutcomes] = useState<Record<number, string>>({});
 
   // Workspace mode & Navigation state
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => {
@@ -103,52 +126,184 @@ export default function App() {
 
   const isFirebaseAuthed = Boolean(firebaseProfile);
 
-  // Persist demo state whenever changed
+  // Hydrate richer local IndexedDB snapshot once on mount if user hasn't interacted yet
+  useEffect(() => {
+    let active = true;
+    void readOfflineWorkspaceSnapshot<DemoStoreState>().then((cached) => {
+      if (!active || !cached || localMutationTouchedRef.current) return;
+      setDemoState((prev) => ({
+        ...prev,
+        ...cached,
+        users: Array.isArray(cached.users) && cached.users.length >= 4 ? cached.users : prev.users,
+        progressByUid: {
+          ...prev.progressByUid,
+          ...(cached.progressByUid ?? {}),
+        },
+        notesByKey: {
+          ...prev.notesByKey,
+          ...(cached.notesByKey ?? {}),
+        },
+        topicOutcomeOverrides: {
+          ...prev.topicOutcomeOverrides,
+          ...(cached.topicOutcomeOverrides ?? {}),
+        },
+      }));
+      if (cached.isAuthenticated && !autostart) {
+        setWorkspaceMode((curr) => (curr === 'auth' ? 'hub' : curr));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [autostart]);
+
+  // Persist local workspace state to both localStorage and IndexedDB
   useEffect(() => {
     saveDemoState(demoState);
+    void writeOfflineWorkspaceSnapshot(demoState);
   }, [demoState]);
+
+  const queueOfflineMutation = useCallback(async (uid: string, mutation: SyncMutation) => {
+    const updatedQueue = await enqueueOfflineMutation(uid, mutation);
+    setPendingSyncCount(updatedQueue.length);
+  }, []);
 
   const hydrateLiveData = useCallback(async (profile: UserProfile) => {
     setLoadingLive(true);
     try {
-      const [progress, notes, capstones, announcements, peerFb, cohort] = await Promise.all([
-        fetchFirebaseLearnerProgress(profile.uid, profile.role),
-        fetchFirebaseTopicNotes(profile.uid),
-        fetchFirebaseCapstones(profile.uid, profile.role),
-        fetchFirebaseAnnouncements(),
-        fetchFirebasePeerFeedback(profile.uid, profile.role),
-        fetchFirebaseCohortSettings(),
-      ]);
+      const [progress, notes, capstones, announcements, peerFb, cohort, topicOutcomes] =
+        await Promise.all([
+          fetchFirebaseLearnerProgress(profile.uid, profile.role),
+          fetchFirebaseTopicNotes(profile.uid),
+          fetchFirebaseCapstones(profile.uid, profile.role),
+          fetchFirebaseAnnouncements(),
+          fetchFirebasePeerFeedback(profile.uid, profile.role),
+          fetchFirebaseCohortSettings(),
+          fetchFirebaseTopicOutcomes().catch(() => ({})),
+        ]);
+
+      const resolvedCohort = cohort ?? SEED_COHORT_SETTINGS;
+      const usersList =
+        profile.role === 'admin' ? await fetchFirebaseUsersForAdmin() : [profile];
 
       setLiveProgressList(progress);
       setLiveNotes(notes);
       setLiveCapstones(capstones);
       setLiveAnnouncements(announcements);
       setLivePeerFeedback(peerFb);
-      if (cohort) {
-        setLiveCohort(cohort);
-      }
-      if (profile.role === 'admin') {
-        const usersList = await fetchFirebaseUsersForAdmin();
-        setLiveUsers(usersList);
-      } else {
-        setLiveUsers([profile]);
+      setLiveCohort(resolvedCohort);
+      setLiveTopicOutcomes(topicOutcomes);
+      setLiveUsers(usersList);
+
+      await writeCachedLiveWorkspace(profile.uid, {
+        progressList: progress,
+        notes,
+        capstones,
+        peerFeedback: peerFb,
+        announcements,
+        users: usersList,
+        cohortSettings: resolvedCohort,
+        topicOutcomeOverrides: topicOutcomes,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      const cached = await readCachedLiveWorkspace(profile.uid);
+      if (cached) {
+        setLiveProgressList(cached.progressList);
+        setLiveNotes(cached.notes);
+        setLiveCapstones(cached.capstones);
+        setLivePeerFeedback(cached.peerFeedback);
+        setLiveAnnouncements(cached.announcements);
+        setLiveUsers(cached.users);
+        setLiveCohort(cached.cohortSettings);
+        setLiveTopicOutcomes(cached.topicOutcomeOverrides ?? {});
+      } else if (!isNetworkOrOfflineError(error)) {
+        throw error;
       }
     } finally {
       setLoadingLive(false);
     }
   }, []);
 
+  // Persist live workspace snapshot into IndexedDB whenever live data changes
+  useEffect(() => {
+    if (!firebaseProfile) return;
+    void writeCachedLiveWorkspace(firebaseProfile.uid, {
+      progressList: liveProgressList,
+      notes: liveNotes,
+      capstones: liveCapstones,
+      peerFeedback: livePeerFeedback,
+      announcements: liveAnnouncements,
+      users: liveUsers,
+      cohortSettings: liveCohort,
+      topicOutcomeOverrides: liveTopicOutcomes,
+      syncedAt: new Date().toISOString(),
+    });
+  }, [
+    firebaseProfile,
+    liveProgressList,
+    liveNotes,
+    liveCapstones,
+    livePeerFeedback,
+    liveAnnouncements,
+    liveUsers,
+    liveCohort,
+    liveTopicOutcomes,
+  ]);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          const cachedProfile = await readCachedFirebaseProfile();
+          if (cachedProfile) {
+            setFirebaseProfile(cachedProfile);
+            setWorkspaceMode((prev) => (prev === 'auth' ? 'hub' : prev));
+            const outbox = await readOfflineOutbox(cachedProfile.uid);
+            setPendingSyncCount(outbox.length);
+            const cachedWorkspace = await readCachedLiveWorkspace(cachedProfile.uid);
+            if (cachedWorkspace) {
+              setLiveProgressList(cachedWorkspace.progressList);
+              setLiveNotes(cachedWorkspace.notes);
+              setLiveCapstones(cachedWorkspace.capstones);
+              setLivePeerFeedback(cachedWorkspace.peerFeedback);
+              setLiveAnnouncements(cachedWorkspace.announcements);
+              setLiveUsers(cachedWorkspace.users);
+              setLiveCohort(cachedWorkspace.cohortSettings);
+              setLiveTopicOutcomes(cachedWorkspace.topicOutcomeOverrides ?? {});
+            }
+            setAuthReady(true);
+            return;
+          }
+        }
         setFirebaseProfile(null);
         setAuthReady(true);
         return;
       }
+
       try {
-        const profile = await ensureFirebaseUserProfile(fbUser);
+        let profile: UserProfile;
+        try {
+          profile = await ensureFirebaseUserProfile(fbUser);
+        } catch (profileErr) {
+          const cachedProfile = await readCachedFirebaseProfile();
+          if (cachedProfile && cachedProfile.uid === fbUser.uid) {
+            profile = cachedProfile;
+          } else if (isNetworkOrOfflineError(profileErr)) {
+            profile = {
+              uid: fbUser.uid,
+              email: fbUser.email || 'learner@agentverse.edu',
+              displayName: fbUser.displayName || 'Workshop Learner',
+              role: 'student',
+            };
+          } else {
+            throw profileErr;
+          }
+        }
         setFirebaseProfile(profile);
+        await writeCachedFirebaseProfile(profile);
+        const outbox = await readOfflineOutbox(profile.uid);
+        setPendingSyncCount(outbox.length);
         setWorkspaceMode((prev) => (prev === 'auth' ? 'hub' : prev));
         await hydrateLiveData(profile);
       } catch (err) {
@@ -160,7 +315,40 @@ export default function App() {
     return unsubscribe;
   }, [hydrateLiveData]);
 
-  // Derived active user & dataset (Live Firebase vs Demo Workspace)
+  // Flush queued offline mutations automatically when back online
+  useEffect(() => {
+    if (!isOnline || !firebaseProfile) return;
+    let active = true;
+
+    void (async () => {
+      const queue = await readOfflineOutbox(firebaseProfile.uid);
+      if (queue.length === 0 || !active) return;
+
+      const { remainingQueue, syncedCount } = await flushOfflineMutationsToFirestore(
+        firebaseProfile.uid,
+        queue,
+      );
+      await replaceOfflineOutbox(firebaseProfile.uid, remainingQueue);
+      if (!active) return;
+
+      setPendingSyncCount(remainingQueue.length);
+      if (syncedCount > 0) {
+        setSyncNotice(
+          `Synced ${syncedCount} offline ${syncedCount === 1 ? 'change' : 'changes'} to cloud database.`,
+        );
+        window.setTimeout(() => {
+          setSyncNotice('');
+        }, 3500);
+        void hydrateLiveData(firebaseProfile);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [isOnline, firebaseProfile, hydrateLiveData]);
+
+  // Derived active user & dataset (Live Firebase vs Local/Offline Workspace)
   const activeUser: UserProfile = useMemo(() => {
     if (firebaseProfile) return firebaseProfile;
     if (activeDemoUid) {
@@ -180,6 +368,9 @@ export default function App() {
     ? liveProgressList
     : Object.values(demoState.progressByUid);
   const activeUsersList = isFirebaseAuthed ? liveUsers : demoState.users;
+  const activeTopicOutcomes = isFirebaseAuthed
+    ? liveTopicOutcomes
+    : demoState.topicOutcomeOverrides;
 
   // In demo mode, store learner progress under activeUser.uid if student, else demo-student so trainers/writers/admins also see live workshop progress seamlessly
   const learnerProgressUid = isFirebaseAuthed
@@ -278,6 +469,7 @@ export default function App() {
     password: string,
     displayName?: string,
   ): string | null => {
+    localMutationTouchedRef.current = true;
     const normalizedEmail = email.toLowerCase();
     if (displayName) {
       if (password.length < 4) {
@@ -331,10 +523,10 @@ export default function App() {
       (u) => u.email.toLowerCase() === normalizedEmail,
     );
     if (!matched) {
-      return 'Account not found. Try a demo credential below or switch to Create Account.';
+      return 'Account not found. Switch to Create Account to register.';
     }
     if (password !== 'password') {
-      return 'Incorrect password. Use "password" for demo accounts.';
+      return 'Incorrect password. Please try again.';
     }
     setActiveDemoUid(matched.uid);
     setDemoState((prev) => ({
@@ -350,6 +542,10 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     setAuthError('');
+    if (!isOnline) {
+      setAuthError('Google Sign-In requires an internet connection. Sign in with email for offline access.');
+      return;
+    }
     try {
       await signInWithGoogleAccount();
     } catch (err) {
@@ -360,8 +556,12 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    localMutationTouchedRef.current = true;
     if (isFirebaseAuthed) {
-      await signOutGoogleAccount();
+      await signOutGoogleAccount().catch(() => {});
+      await writeCachedFirebaseProfile(null);
+      setFirebaseProfile(null);
+      setPendingSyncCount(0);
     }
     setActiveDemoUid(null);
     setDemoState((prev) => ({ ...prev, isAuthenticated: false }));
@@ -372,6 +572,7 @@ export default function App() {
 
   // Learning & CRUD handlers
   const handleToggleComplete = async (topicId: number) => {
+    localMutationTouchedRef.current = true;
     const exists = completedTopicIds.includes(topicId);
     const updatedIds = exists
       ? completedTopicIds.filter((id) => id !== topicId)
@@ -393,13 +594,32 @@ export default function App() {
           },
         ];
       });
-      await saveFirebaseLearnerProgress(
-        firebaseProfile.uid,
-        firebaseProfile.displayName,
-        firebaseProfile.role,
-        updatedIds,
-        updatedDay,
-      );
+      try {
+        await saveFirebaseLearnerProgress(
+          firebaseProfile.uid,
+          firebaseProfile.displayName,
+          firebaseProfile.role,
+          updatedIds,
+          updatedDay,
+        );
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `prog_${Date.now()}`,
+            kind: 'progress',
+            uid: firebaseProfile.uid,
+            payload: {
+              displayName: firebaseProfile.displayName,
+              role: firebaseProfile.role,
+              completedTopicIds: updatedIds,
+              activeDay: updatedDay,
+            },
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to save progress.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -421,6 +641,7 @@ export default function App() {
     noteText: string,
     quizPassed: boolean,
   ) => {
+    localMutationTouchedRef.current = true;
     const record: TopicNoteRecord = {
       uid: learnerProgressUid,
       topicId,
@@ -431,7 +652,21 @@ export default function App() {
 
     if (isFirebaseAuthed && firebaseProfile) {
       setLiveNotes((prev) => ({ ...prev, [topicId]: record }));
-      await saveFirebaseTopicNote(firebaseProfile.uid, topicId, noteText, quizPassed);
+      try {
+        await saveFirebaseTopicNote(firebaseProfile.uid, topicId, noteText, quizPassed);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `note_${topicId}_${Date.now()}`,
+            kind: 'topicNote',
+            uid: firebaseProfile.uid,
+            payload: { topicId, noteText, quizPassed },
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to save study note.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -453,6 +688,7 @@ export default function App() {
     testQuestionsPassed: number;
     status: 'draft' | 'submitted';
   }) => {
+    localMutationTouchedRef.current = true;
     const isNew = !payload.id;
     const capId = payload.id ?? `cap_${learnerProgressUid}_${Date.now()}`;
     const nowIso = new Date().toISOString();
@@ -474,7 +710,21 @@ export default function App() {
 
     if (isFirebaseAuthed && firebaseProfile) {
       setLiveCapstones((prev) => [updated, ...prev.filter((c) => c.id !== capId)]);
-      await upsertFirebaseCapstone(updated, isNew);
+      try {
+        await upsertFirebaseCapstone(updated, isNew);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `cap_${Date.now()}`,
+            kind: 'capstone',
+            uid: firebaseProfile.uid,
+            payload: { capstone: updated, isNew },
+            createdAt: nowIso,
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to save capstone.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -490,6 +740,7 @@ export default function App() {
     suggestion: string;
     rating: number;
   }) => {
+    localMutationTouchedRef.current = true;
     const item: PeerFeedbackItem = {
       id: `fb_${Date.now()}`,
       capstoneId: payload.capstoneId,
@@ -502,9 +753,23 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    if (isFirebaseAuthed) {
+    if (isFirebaseAuthed && firebaseProfile) {
       setLivePeerFeedback((prev) => [item, ...prev]);
-      await createFirebasePeerFeedback(item);
+      try {
+        await createFirebasePeerFeedback(item);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `pfb_${Date.now()}`,
+            kind: 'peerFeedback',
+            uid: firebaseProfile.uid,
+            payload: item,
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to submit peer feedback.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -518,6 +783,7 @@ export default function App() {
     rubricScore: number,
     feedback: string,
   ) => {
+    localMutationTouchedRef.current = true;
     if (isFirebaseAuthed) {
       setLiveCapstones((prev) =>
         prev.map((c) =>
@@ -558,6 +824,7 @@ export default function App() {
     body: string;
     resourceUrl?: string;
   }) => {
+    localMutationTouchedRef.current = true;
     const ann: AnnouncementItem = {
       id: `ann_${Date.now()}`,
       authorUid: activeUser.uid,
@@ -570,9 +837,23 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    if (isFirebaseAuthed) {
+    if (isFirebaseAuthed && firebaseProfile) {
       setLiveAnnouncements((prev) => [ann, ...prev]);
-      await createFirebaseAnnouncement(ann);
+      try {
+        await createFirebaseAnnouncement(ann);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `ann_${Date.now()}`,
+            kind: 'announcement',
+            uid: firebaseProfile.uid,
+            payload: ann,
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to post announcement.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -581,26 +862,61 @@ export default function App() {
     }
   };
 
-  const handleSaveTopicOutcome = (topicId: number, outcomeText: string) => {
-    setDemoState((prev) => ({
-      ...prev,
-      topicOutcomeOverrides: {
-        ...prev.topicOutcomeOverrides,
-        [topicId]: outcomeText,
-      },
-    }));
+  const handleSaveTopicOutcome = async (topicId: number, outcomeText: string) => {
+    localMutationTouchedRef.current = true;
+    if (isFirebaseAuthed && firebaseProfile) {
+      setLiveTopicOutcomes((prev) => ({ ...prev, [topicId]: outcomeText }));
+      try {
+        await saveFirebaseTopicOutcome(topicId, outcomeText, firebaseProfile.uid);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `out_${topicId}_${Date.now()}`,
+            kind: 'topicOutcome',
+            uid: firebaseProfile.uid,
+            payload: { topicId, outcomeText },
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to save topic copy.');
+        }
+      }
+    } else {
+      setDemoState((prev) => ({
+        ...prev,
+        topicOutcomeOverrides: {
+          ...prev.topicOutcomeOverrides,
+          [topicId]: outcomeText,
+        },
+      }));
+    }
   };
 
   const handleUpdateCohortSettings = async (name: string, currentDay: WorkshopDay) => {
+    localMutationTouchedRef.current = true;
     const next: CohortSettings = {
       name,
       currentDay,
       updatedBy: activeUser.uid,
       updatedAt: new Date().toISOString(),
     };
-    if (isFirebaseAuthed) {
+    if (isFirebaseAuthed && firebaseProfile) {
       setLiveCohort(next);
-      await saveFirebaseCohortSettings(name, currentDay, activeUser.uid);
+      try {
+        await saveFirebaseCohortSettings(name, currentDay, activeUser.uid);
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          await queueOfflineMutation(firebaseProfile.uid, {
+            id: `cohort_${Date.now()}`,
+            kind: 'cohortSettings',
+            uid: firebaseProfile.uid,
+            payload: { name, currentDay },
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Unable to save cohort settings.');
+        }
+      }
     } else {
       setDemoState((prev) => ({
         ...prev,
@@ -610,6 +926,7 @@ export default function App() {
   };
 
   const handleUpdateUserRole = async (targetUid: string, newRole: UserRole) => {
+    localMutationTouchedRef.current = true;
     if (isFirebaseAuthed) {
       setLiveUsers((prev) =>
         prev.map((u) => (u.uid === targetUid ? { ...u, role: newRole } : u)),
@@ -657,34 +974,44 @@ export default function App() {
     );
   }
 
-  // Screen 1: NeuralBro Academy AuthScreen
+  // Screen 1: Agentverse AuthScreen
   if (workspaceMode === 'auth' && !isFirebaseAuthed) {
     return (
-      <AuthScreen
-        onDemoSignIn={handleDemoSignIn}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        authError={authError}
-      />
+      <>
+        <AuthScreen
+          onDemoSignIn={handleDemoSignIn}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          authError={authError}
+        />
+        <OfflineIndicator pendingSyncCount={pendingSyncCount} syncNotice={syncNotice} />
+      </>
     );
   }
 
   // Screen 2: All Courses Hub
   if (workspaceMode === 'hub') {
     return (
-      <CoursesHubView
-        user={activeUser}
-        cohortName={activeCohortSettings.name}
-        activeTab={hubTab}
-        onSelectTab={setHubTab}
-        progressStats={progressStats}
-        completedTopicIds={completedTopicIds}
-        announcements={activeAnnouncements}
-        userCapstone={userCapstone}
-        onEnterModuleLearning={handleEnterModuleLearning}
-        onOpenTopic={handleOpenTopicFromHub}
-        onOpenRoleWorkspace={handleOpenRoleWorkspace}
-        onSignOut={() => void handleSignOut()}
-      />
+      <>
+        <CoursesHubView
+          user={activeUser}
+          cohortName={activeCohortSettings.name}
+          activeTab={hubTab}
+          onSelectTab={setHubTab}
+          progressStats={progressStats}
+          completedTopicIds={completedTopicIds}
+          announcements={activeAnnouncements}
+          userCapstone={userCapstone}
+          onEnterModuleLearning={handleEnterModuleLearning}
+          onOpenTopic={handleOpenTopicFromHub}
+          onOpenRoleWorkspace={handleOpenRoleWorkspace}
+          onOpenCertificate={() => {
+            setWorkspaceMode('learning');
+            navigateTo('certificate', null);
+          }}
+          onSignOut={() => void handleSignOut()}
+        />
+        <OfflineIndicator pendingSyncCount={pendingSyncCount} syncNotice={syncNotice} />
+      </>
     );
   }
 
@@ -701,7 +1028,7 @@ export default function App() {
         canGoForward={historyIndex < history.length - 1}
         onGoBack={() => setHistoryIndex((i) => Math.max(0, i - 1))}
         onRefreshView={() => {
-          if (firebaseProfile) {
+          if (firebaseProfile && isOnline) {
             void hydrateLiveData(firebaseProfile);
           }
         }}
@@ -745,7 +1072,7 @@ export default function App() {
         ) : selectedTopic ? (
           <TopicDetailView
             topic={selectedTopic}
-            outcomeOverride={demoState.topicOutcomeOverrides[selectedTopic.id]}
+            outcomeOverride={activeTopicOutcomes[selectedTopic.id]}
             isCompleted={completedTopicIds.includes(selectedTopic.id)}
             noteRecord={notesByTopic[selectedTopic.id]}
             onBackToDashboard={() => navigateTo('dashboard', null)}
@@ -767,6 +1094,7 @@ export default function App() {
             userCapstone={userCapstone}
             onOpenTopic={(id) => navigateTo('dashboard', id)}
             onOpenCapstone={() => navigateTo('capstone', null)}
+            onOpenCertificate={() => navigateTo('certificate', null)}
           />
         ) : activeSection === 'capstone' ? (
           <CapstoneStudio
@@ -776,6 +1104,15 @@ export default function App() {
             peerFeedback={activePeerFeedback}
             onSaveCapstone={(payload) => void handleSaveCapstone(payload)}
             onAddPeerFeedback={(payload) => void handleAddPeerFeedback(payload)}
+          />
+        ) : activeSection === 'certificate' ? (
+          <CertificateStudio
+            user={activeUser}
+            cohortName={activeCohortSettings.name}
+            progressStats={progressStats}
+            userCapstone={userCapstone}
+            onOpenDashboard={() => navigateTo('dashboard', null)}
+            onOpenCapstone={() => navigateTo('capstone', null)}
           />
         ) : activeSection === 'trainer' ? (
           <TrainerConsole
@@ -791,9 +1128,9 @@ export default function App() {
           />
         ) : activeSection === 'writer' ? (
           <WriterConsole
-            topicOutcomeOverrides={demoState.topicOutcomeOverrides}
+            topicOutcomeOverrides={activeTopicOutcomes}
             announcements={activeAnnouncements}
-            onSaveTopicOutcome={handleSaveTopicOutcome}
+            onSaveTopicOutcome={(id, text) => void handleSaveTopicOutcome(id, text)}
             onPostAnnouncement={(payload) => void handlePostAnnouncement(payload)}
             onOpenTopic={(id) => navigateTo('dashboard', id)}
           />
@@ -809,6 +1146,7 @@ export default function App() {
           />
         )}
       </main>
+      <OfflineIndicator pendingSyncCount={pendingSyncCount} syncNotice={syncNotice} />
     </div>
   );
 }

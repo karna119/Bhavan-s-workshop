@@ -151,3 +151,40 @@ test('Dirty Dozen #7 & #8: Student cannot edit reviewed capstone or self-grade; 
     true,
   );
 });
+
+function canWriteTopicOutcome(auth: AuthCtx | null, topicIdDoc: string, data: Record<string, unknown>, serverNow: number): boolean {
+  if (!auth || !auth.emailVerified) return false;
+  if (!VALID_ID_RE.test(topicIdDoc) || topicIdDoc.length > 128) return false;
+  if (auth.role !== 'writer' && auth.role !== 'trainer' && auth.role !== 'admin') return false;
+  const required = ['topicId', 'outcomeText', 'updatedBy', 'updatedAt'];
+  const keys = Object.keys(data);
+  if (!required.every((k) => keys.includes(k)) || !keys.every((k) => required.includes(k))) return false;
+  if (typeof data.topicId !== 'number' || !Number.isInteger(data.topicId) || data.topicId < 1 || data.topicId > 17) return false;
+  if (typeof data.outcomeText !== 'string' || data.outcomeText.length < 6 || data.outcomeText.length > 1000) return false;
+  if (data.updatedBy !== auth.uid || data.updatedAt !== serverNow) return false;
+  return true;
+}
+
+function canListTopicOutcomes(
+  auth: AuthCtx | null,
+  isRegistered: boolean,
+  queryFilter: { minTopicId?: number; maxTopicId?: number },
+): boolean {
+  if (!auth || !auth.emailVerified || !isRegistered) return false;
+  if (typeof queryFilter.minTopicId !== 'number' || queryFilter.minTopicId < 1) return false;
+  if (typeof queryFilter.maxTopicId !== 'number' || queryFilter.maxTopicId > 17) return false;
+  return true;
+}
+
+test('Topic outcomes: student is denied write, writer with valid payload is allowed, and registered list requires bounded topicId filter', () => {
+  const writer: AuthCtx = { uid: 'wrt_1', email: 'writer@neuralbro.com', emailVerified: true, role: 'writer' };
+  const payload = { topicId: 1, outcomeText: 'Explain rule-based vs ML systems.', updatedBy: 'wrt_1', updatedAt: NOW };
+  assert.equal(canWriteTopicOutcome(studentA, 'topic_1', { ...payload, updatedBy: 'stu_a' }, NOW), false);
+  assert.equal(canWriteTopicOutcome(writer, 'topic_1', payload, NOW), true);
+  assert.equal(canWriteTopicOutcome(writer, 'topic_1', { ...payload, topicId: 99 }, NOW), false);
+
+  // Unfiltered list query is denied; bounded range [1, 17] for registered user is allowed
+  assert.equal(canListTopicOutcomes(studentA, true, {}), false);
+  assert.equal(canListTopicOutcomes(studentA, false, { minTopicId: 1, maxTopicId: 17 }), false);
+  assert.equal(canListTopicOutcomes(studentA, true, { minTopicId: 1, maxTopicId: 17 }), true);
+});

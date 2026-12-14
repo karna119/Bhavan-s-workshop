@@ -1,4 +1,5 @@
 import {
+  Award,
   BookOpen,
   Bot,
   CheckCircle2,
@@ -15,6 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { CURRICULUM_TOPICS, WORKSHOP_DAYS, WORKSHOP_MODULES } from '../data/curriculum';
+import { FREE_WORKSHOP_SOURCES } from '../data/freeResources';
+import { PWAInstallButton } from './PWAStatusControls';
 import type {
   AnnouncementItem,
   CapstoneSubmission,
@@ -37,6 +40,7 @@ interface CoursesHubViewProps {
   onEnterModuleLearning: (moduleIndex: number) => void;
   onOpenTopic: (topic: TopicItem) => void;
   onOpenRoleWorkspace: () => void;
+  onOpenCertificate: () => void;
   onSignOut: () => void;
 }
 
@@ -54,6 +58,7 @@ export function CoursesHubView({
   onEnterModuleLearning,
   onOpenTopic,
   onOpenRoleWorkspace,
+  onOpenCertificate,
   onSignOut,
 }: CoursesHubViewProps) {
   const completedSet = new Set(completedTopicIds);
@@ -140,6 +145,7 @@ export function CoursesHubView({
 
         {/* Right Actions */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onOpenRoleWorkspace}
@@ -216,6 +222,14 @@ export function CoursesHubView({
                 <p className="text-xs text-slate-400 tabular-nums">
                   {progressStats.percentage}% completed across 4 days & 6 modules
                 </p>
+                <button
+                  type="button"
+                  onClick={onOpenCertificate}
+                  className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#162036] hover:bg-[#1E2B47] border border-amber-500/40 rounded-lg transition-colors"
+                >
+                  <Award className="w-3.5 h-3.5 text-amber-400" />
+                  <span>View & Download Certificate</span>
+                </button>
               </div>
 
               <div className="bg-[#0F1523] border border-slate-800 rounded-xl p-6 space-y-3">
@@ -288,6 +302,54 @@ export function CoursesHubView({
                 </article>
               ))}
             </div>
+
+            {/* Free & Open-Source Workshop Sources */}
+            <div className="pt-6 border-t border-slate-800/80 space-y-4">
+              <div>
+                <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-emerald-400" />
+                  <span>Free &amp; Open-Source Workshop Sources</span>
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  Every lab, workflow, model, and database in Agentverse runs on 100% free-tier or open-source software with zero paid subscriptions.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {FREE_WORKSHOP_SOURCES.map((source) => (
+                  <article
+                    key={source.id}
+                    className="bg-[#0F1523] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-emerald-400">{source.licenseOrTier}</span>
+                        <span className="text-slate-400">{source.category}</span>
+                      </div>
+                      <h3 className="font-display text-base font-bold text-white">{source.name}</h3>
+                      <p className="text-xs text-slate-300 leading-relaxed">{source.description}</p>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs">
+                      <a
+                        href={source.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-semibold text-orange-400 hover:underline"
+                      >
+                        <span>Open Free Tool</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      {source.worksOffline && (
+                        <span className="text-[14px] font-medium text-emerald-300">
+                          Works Offline
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
           </section>
         ) : (
           <section className="space-y-6">
@@ -304,7 +366,7 @@ export function CoursesHubView({
                   </span>
                 </h1>
                 <p className="text-sm text-slate-400 mt-1">
-                  4-Day NeuralBro Workshop · 6 Modules · 17 Hands-on Topics
+                  Agentverse · 16-12-2026 to 19-12-2026 · 6 Modules · 17 Hands-on Topics
                 </p>
               </div>
             </div>
@@ -345,7 +407,7 @@ export function CoursesHubView({
                           <div className="w-10 h-10 rounded-xl bg-[#161F33] border border-slate-700/70 flex items-center justify-center">
                             <Icon className="w-5 h-5" style={{ color: mod.accentColor }} />
                           </div>
-                          <span className="text-[13px] font-semibold tracking-wide text-slate-400 uppercase">
+                          <span className="text-[15px] font-semibold tracking-wide text-slate-400 uppercase">
                             Day {mod.day} · {modTopics.length} Topics
                           </span>
                         </div>
@@ -428,7 +490,7 @@ export function CoursesHubView({
                     <p className="text-xs font-semibold text-white">
                       {d.title.replace(/^Day \d+:\s*/, '')}
                     </p>
-                    <p className="text-[13px] text-slate-400 line-clamp-2">
+                    <p className="text-[15px] text-slate-400 line-clamp-2">
                       {d.moduleNames.join(' · ')}
                     </p>
                   </div>

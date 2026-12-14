@@ -40,6 +40,7 @@ import type {
   UserRole,
   WorkshopDay,
 } from '../types/lms';
+import { isNetworkOrOfflineError, type SyncMutation } from '../utils/offlineSyncLogic';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'karunakar.pothuganti@gmail.com';
 const LOCAL_STORAGE_KEY = 'neuralbro_lms_demo_v1';
@@ -94,7 +95,12 @@ export function loadDemoState(): DemoStoreState {
       capstones: Array.isArray(parsed.capstones) ? parsed.capstones : base.capstones,
       peerFeedback: Array.isArray(parsed.peerFeedback) ? parsed.peerFeedback : base.peerFeedback,
       announcements: Array.isArray(parsed.announcements) ? parsed.announcements : base.announcements,
-      cohortSettings: parsed.cohortSettings ?? base.cohortSettings,
+      cohortSettings:
+        parsed.cohortSettings &&
+        parsed.cohortSettings.name !== 'Neuralbro AI & Agentic Workshop — Cohort 04' &&
+        parsed.cohortSettings.name !== 'Agenverse — 4-Day AI & Agentic Workshop'
+          ? parsed.cohortSettings
+          : base.cohortSettings,
       topicOutcomeOverrides: parsed.topicOutcomeOverrides ?? {},
     };
   } catch {
@@ -652,4 +658,113 @@ export async function createFirebasePeerFeedback(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+export async function fetchFirebaseTopicOutcomes(): Promise<Record<number, string>> {
+  const path = 'topicOutcomes';
+  try {
+    const q = query(
+      collection(db, path),
+      where('topicId', '>=', 1),
+      where('topicId', '<=', 17),
+      limit(20),
+    );
+    const snap = await getDocs(q);
+    const result: Record<number, string> = {};
+    for (const d of snap.docs) {
+      const data = d.data();
+      const topicId = Number(data.topicId);
+      if (Number.isInteger(topicId) && topicId >= 1 && topicId <= 17 && data.outcomeText) {
+        result[topicId] = String(data.outcomeText);
+      }
+    }
+    return result;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveFirebaseTopicOutcome(
+  topicId: number,
+  outcomeText: string,
+  updatedBy: string,
+): Promise<void> {
+  const docId = `topic_${topicId}`;
+  const path = `topicOutcomes/${docId}`;
+  try {
+    await setDoc(doc(db, 'topicOutcomes', docId), {
+      topicId,
+      outcomeText: outcomeText.slice(0, 1000),
+      updatedBy,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function flushOfflineMutationsToFirestore(
+  uid: string,
+  queue: SyncMutation[],
+): Promise<{ remainingQueue: SyncMutation[]; syncedCount: number }> {
+  let syncedCount = 0;
+
+  for (let i = 0; i < queue.length; i += 1) {
+    const mutation = queue[i];
+    try {
+      switch (mutation.kind) {
+        case 'progress':
+          await saveFirebaseLearnerProgress(
+            mutation.uid || uid,
+            mutation.payload.displayName,
+            mutation.payload.role,
+            mutation.payload.completedTopicIds,
+            mutation.payload.activeDay,
+          );
+          break;
+        case 'topicNote':
+          await saveFirebaseTopicNote(
+            mutation.uid || uid,
+            mutation.payload.topicId,
+            mutation.payload.noteText,
+            mutation.payload.quizPassed,
+          );
+          break;
+        case 'capstone':
+          await upsertFirebaseCapstone(mutation.payload.capstone, mutation.payload.isNew);
+          break;
+        case 'peerFeedback':
+          await createFirebasePeerFeedback(mutation.payload);
+          break;
+        case 'announcement':
+          await createFirebaseAnnouncement(mutation.payload);
+          break;
+        case 'cohortSettings':
+          await saveFirebaseCohortSettings(
+            mutation.payload.name,
+            mutation.payload.currentDay,
+            mutation.uid || uid,
+          );
+          break;
+        case 'topicOutcome':
+          await saveFirebaseTopicOutcome(
+            mutation.payload.topicId,
+            mutation.payload.outcomeText,
+            mutation.uid || uid,
+          );
+          break;
+      }
+      syncedCount += 1;
+    } catch (error) {
+      if (isNetworkOrOfflineError(error)) {
+        return {
+          remainingQueue: queue.slice(i),
+          syncedCount,
+        };
+      }
+      console.warn('Skipping invalid queued mutation during sync:', mutation.kind, error);
+    }
+  }
+
+  return { remainingQueue: [], syncedCount };
 }

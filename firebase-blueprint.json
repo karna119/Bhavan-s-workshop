@@ -307,6 +307,31 @@
         }
       },
       "required": ["name", "currentDay", "updatedBy", "updatedAt"]
+    },
+    "TopicOutcomeOverride": {
+      "title": "TopicOutcomeOverride",
+      "description": "Writer-customized learning outcome copy per workshop topic.",
+      "type": "object",
+      "properties": {
+        "topicId": {
+          "type": "number"
+        },
+        "outcomeText": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 1000
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["topicId", "outcomeText", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -321,6 +346,10 @@
     "/instructors/{userId}": {
       "schema": { "$ref": "#/entities/RoleMarker" },
       "description": "Trusted instructor role marker documents."
+    },
+    "/writers/{userId}": {
+      "schema": { "$ref": "#/entities/RoleMarker" },
+      "description": "Trusted writer role marker documents."
     },
     "/learnerProgress/{userId}": {
       "schema": { "$ref": "#/entities/LearnerProgress" },
@@ -345,6 +374,10 @@
     "/cohorts/{cohortId}": {
       "schema": { "$ref": "#/entities/CohortSettings" },
       "description": "Workshop cohort settings and active day pointer."
+    },
+    "/topicOutcomes/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicOutcomeOverride" },
+      "description": "Customized topic learning outcome overrides published by writers, trainers, or admins."
     }
   }
 }

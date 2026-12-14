@@ -174,7 +174,7 @@ export const CURRICULUM_TOPICS: TopicItem[] = [
     topic: 'Generative AI and LLMs',
     subtopics: [
       'How AI creates text, images and music',
-      'LLMs such as ChatGPT and Gemini',
+      'Free-tier LLMs such as Gemini (Google AI Studio) & open-weight models',
       'Hands-on generating text and images',
     ],
     learningOutcome: 'Understand how Large Language Models and generative models synthesize novel text, visuals, and audio.',
@@ -863,7 +863,7 @@ export const SEED_ANNOUNCEMENTS: AnnouncementItem[] = [
     authorUid: 'demo-instructor',
     authorName: 'Dr. Maya Lin',
     dayNumber: 1,
-    title: 'Welcome to Neuralbro 4-Day AI Workshop',
+    title: 'Welcome to Agentverse 4-Day AI Workshop',
     body: 'Today we cover AI evolution from expert systems to agentic workflows, followed by hands-on RTCF Prompt Engineering and Responsible AI checks.',
     published: true,
     createdAt: '2026-12-12T08:00:00Z',
@@ -893,7 +893,7 @@ export const SEED_ANNOUNCEMENTS: AnnouncementItem[] = [
 ];
 
 export const SEED_COHORT_SETTINGS: CohortSettings = {
-  name: 'Neuralbro AI & Agentic Workshop — Cohort 04',
+  name: 'Agentverse (16-12-2026 to 19-12-2026)',
   currentDay: 2,
   updatedBy: 'demo-admin',
   updatedAt: '2026-12-12T08:00:00Z',

@@ -9,6 +9,7 @@ export type WorkspaceMode = 'auth' | 'hub' | 'learning';
 export type NavSection =
   | 'dashboard'
   | 'capstone'
+  | 'certificate'
   | 'trainer'
   | 'writer'
   | 'admin';
